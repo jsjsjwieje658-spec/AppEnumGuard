@@ -30,7 +30,8 @@ say "Installing build dependencies (apt)"
 sudo apt-get update -y
 sudo apt-get install -y --no-install-recommends \
     git make perl rsync curl unzip xz-utils zip fakeroot \
-    dpkg dpkg-dev build-essential libxml2-dev libssl-dev zlib1g-dev uuid-runtime
+    dpkg dpkg-dev build-essential libxml2-dev libssl-dev zlib1g-dev uuid-runtime \
+    pkg-config libplist-dev
 
 # ------------------------------------------------------------------- ldid
 if ! command -v ldid >/dev/null 2>&1; then
