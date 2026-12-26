@@ -1,0 +1,102 @@
+# Build AppEnumGuard: conventional rootless deb, rootHide deb, and the
+# sandboxed tester IPA. Runs on macOS so the rootHide arm64e dylib is linked
+# with Apple's real linker (LLD on non-macOS cannot emit a correct arm64e
+# image) and so the IPA can be signed with `codesign`.
+#
+# Run automatically on every push to the default branch / tags, or manually
+# from the Actions tab (workflow_dispatch). Artifacts are uploaded on every
+# run; a GitHub Release is created automatically when you push a `v*` tag.
+
+name: Build AppEnumGuard
+
+on:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed only for the optional tag-release step
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build rootless + rootHide deb and IPA
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive   # Theos itself is a submodule-heavy repo
+
+      # Use the full Xcode so xcrun/the iPhoneOS SDK/codesign are available
+      # for the sandboxed tester IPA.
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+
+      - name: Ensure ldid is available
+        run: which ldid >/dev/null 2>&1 || brew install ldid || true
+
+      # --- Conventional rootless Theos (theos/theos) -------------------------
+      - name: Setup conventional rootless Theos
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-dir: ${{ github.workspace }}/theos
+          theos-src: https://github.com/theos/theos
+          cache-dir-theos: /usr/local/opt/__theos_cache
+          cache-dir-sdks: /usr/local/opt/__theos_sdks_cache
+
+      - name: Build rootless tweak (.deb)
+        run: |
+          export THEOS="${{ github.workspace }}/theos"
+          export PATH="$THEOS/bin:$PATH"
+          mkdir -p "${{ github.workspace }}/dist"
+          cd Tweak
+          make clean package FINALPACKAGE=1
+          find packages -name '*.deb' -exec cp {} "${{ github.workspace }}/dist/AppEnumGuard_rootless.deb" \;
+
+      # --- rootHide Theos (roothide/theos fork) ------------------------------
+      - name: Setup rootHide Theos
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-dir: ${{ github.workspace }}/theos-roothide
+          theos-src: https://github.com/roothide/theos
+          # Separate cache locations so the rootHide tree never clobbers the
+          # conventional rootless tree (or vice versa).
+          cache-dir-theos: /usr/local/opt/__theos_roothide_cache
+          cache-dir-sdks: /usr/local/opt/__theos_roothide_sdks_cache
+
+      - name: Build rootHide tweak (.deb)
+        run: |
+          export THEOS="${{ github.workspace }}/theos-roothide"
+          export PATH="$THEOS/bin:$PATH"
+          cd Tweak
+          make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=roothide
+          find packages -name '*.deb' -exec cp {} "${{ github.workspace }}/dist/AppEnumGuard_roothide.deb" \;
+
+      # --- Sandboxed tester IPA (Xcode SDK + ad-hoc codesign) ----------------
+      - name: Build sandboxed tester IPA
+        run: |
+          chmod +x scripts/build-tester-ipa.sh
+          ./scripts/build-tester-ipa.sh
+          echo "---- dist/ ----"
+          ls -la dist
+
+      - name: Upload build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppEnumGuard-build
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish release on tag
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
